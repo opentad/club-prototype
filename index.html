@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Клуб</title>
+<style>
+:root{--bg:#0e0e12;--text:#f3eef0;--pink:#f4c2d0;--soft:rgba(255,255,255,.06);--line:rgba(255,255,255,.1)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,sans-serif;height:100dvh;overflow:hidden}
+body::before,body::after{content:"";position:fixed;width:60vmax;height:60vmax;border-radius:50%;filter:blur(90px);opacity:.22;z-index:-1}
+body::before{background:#f4c2d0;top:-25vmax;left:-20vmax}
+body::after{background:#b0607a;bottom:-30vmax;right:-25vmax}
+.screen{display:none;height:100dvh}
+.screen.on{display:flex}
+#auth{align-items:center;justify-content:center;padding:20px}
+.card{width:100%;max-width:360px;background:var(--soft);border:1px solid var(--line);border-radius:20px;padding:24px;backdrop-filter:blur(12px)}
+h1{margin:0 0 4px;font-size:22px;color:var(--pink)}
+.sub{margin:0 0 18px;opacity:.7;font-size:14px}
+input{width:100%;padding:12px 14px;margin-bottom:10px;background:rgba(0,0,0,.35);border:1px solid var(--line);border-radius:12px;color:var(--text);font-size:16px;outline:none}
+input:focus{border-color:var(--pink)}
+button{cursor:pointer;border:0;border-radius:12px;font-size:15px}
+.main{width:100%;padding:12px;background:var(--pink);color:#2a1a20;font-weight:600}
+.link{background:none;color:var(--pink);margin-top:10px;width:100%;padding:8px}
+#err{color:#ff9aa8;font-size:14px;min-height:18px;margin-bottom:6px}
+#chat{flex-direction:column}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;border-bottom:1px solid var(--line);background:rgba(14,14,18,.6);backdrop-filter:blur(10px)}
+header b{color:var(--pink)}
+header button{background:none;color:var(--text);opacity:.6}
+#list{flex:1;overflow-y:auto;padding:14px 12px}
+.day{text-align:center;font-size:12px;opacity:.5;margin:14px 0 8px}
+.msg{max-width:82%;margin:6px 0;padding:8px 12px;background:var(--soft);border:1px solid var(--line);border-radius:14px}
+.msg.me{margin-left:auto;background:rgba(244,194,208,.14)}
+.who{font-size:12px;color:var(--pink);margin-bottom:2px}
+.quote{font-size:12px;opacity:.7;border-left:2px solid var(--pink);padding-left:8px;margin-bottom:4px}
+.txt{white-space:pre-wrap;word-break:break-word}
+.meta{font-size:11px;opacity:.5;margin-top:4px}
+.meta button{background:none;color:var(--text);padding:0 8px 0 0;font-size:11px;opacity:.9}
+#bar{padding:10px 12px;border-top:1px solid var(--line);background:rgba(14,14,18,.6)}
+#replybox{display:none;font-size:13px;margin-bottom:8px;opacity:.8}
+#replybox button{background:none;color:var(--pink)}
+#row{display:flex;gap:8px}
+#row input{margin:0}
+#row button{background:var(--pink);color:#2a1a20;padding:0 18px;font-weight:600}
+</style>
+</head>
+<body>
+
+<div id="auth" class="screen on">
+  <div class="card">
+    <h1 id="t">Вход</h1>
+    <p class="sub">Закрытый чат клуба</p>
+    <input id="name" placeholder="Имя" style="display:none">
+    <input id="email" type="email" placeholder="Почта">
+    <input id="pass" type="password" placeholder="Пароль (от 6 символов)">
+    <div id="err"></div>
+    <button class="main" id="go">Войти</button>
+    <button class="link" id="sw">Нет аккаунта? Регистрация</button>
+  </div>
+</div>
+
+<div id="chat" class="screen">
+  <header><b>Общий чат</b><button id="out">Выйти</button></header>
+  <div id="list"></div>
+  <div id="bar">
+    <div id="replybox"></div>
+    <div id="row"><input id="inp" placeholder="Сообщение" autocomplete="off"><button id="send">Отправить</button></div>
+  </div>
+</div>
+
+<script type="module">
+import {createClient} from "https://esm.sh/@supabase/supabase-js@2";
+const sb = createClient("https://rxyoxseuxeiuwerquyyo.supabase.co","sb_publishable_qlc4aePvYmY_0oTQEwIKug_FUE_qsOd");
+const $ = id => document.getElementById(id);
+
+let me=null, names={}, msgs=[], replyTo=null, reg=false, channel=null;
+
+// ---------- вход ----------
+$("sw").onclick = () => {
+  reg = !reg;
+  $("t").textContent = reg ? "Регистрация" : "Вход";
+  $("go").textContent = reg ? "Создать аккаунт" : "Войти";
+  $("name").style.display = reg ? "block" : "none";
+  $("sw").textContent = reg ? "Уже есть аккаунт? Войти" : "Нет аккаунта? Регистрация";
+  $("err").textContent = "";
+};
+$("go").onclick = async () => {
+  $("err").textContent = "";
+  const email = $("email").value.trim(), password = $("pass").value;
+  let r;
+  if (reg) {
+    const name = $("name").value.trim();
+    if (!name) return $("err").textContent = "Напиши имя";
+    r = await sb.auth.signUp({email, password, options:{data:{name}}});
+  } else {
+    r = await sb.auth.signInWithPassword({email, password});
+  }
+  if (r.error) return $("err").textContent = r.error.message;
+  if (r.data.session) start(r.data.session.user);
+  else $("err").textContent = "Аккаунт создан, теперь войди";
+};
+$("out").onclick = async () => {
+  await sb.auth.signOut();
+  if (channel) sb.removeChannel(channel);
+  $("chat").classList.remove("on"); $("auth").classList.add("on");
+};
+
+// ---------- чат ----------
+async function loadNames(){
+  const {data} = await sb.from("profiles").select("id,name");
+  (data||[]).forEach(p => names[p.id] = p.name);
+}
+async function start(user){
+  me = user;
+  const {data:p} = await sb.from("profiles").select("id").eq("id", user.id).maybeSingle();
+  if (!p) await sb.from("profiles").insert({id:user.id, name:user.user_metadata?.name || "Без имени"});
+  await loadNames();
+  const {data} = await sb.from("messages").select("*").order("created_at",{ascending:true}).limit(300);
+  msgs = data || [];
+  $("auth").classList.remove("on"); $("chat").classList.add("on");
+  render(true);
+  channel = sb.channel("room")
+    .on("postgres_changes",{event:"INSERT",schema:"public",table:"messages"}, async e => {
+      if (!names[e.new.user_id]) await loadNames();
+      msgs.push(e.new); render(false);
+    })
+    .on("postgres_changes",{event:"DELETE",schema:"public",table:"messages"}, e => {
+      msgs = msgs.filter(m => m.id !== e.old.id); render(false);
+    })
+    .subscribe();
+}
+function render(forceDown){
+  const list = $("list");
+  const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 120;
+  list.innerHTML = "";
+  let lastDay = "";
+  msgs.forEach(m => {
+    const d = new Date(m.created_at);
+    const day = d.toLocaleDateString("ru-RU",{day:"numeric",month:"long"});
+    if (day !== lastDay) {
+      const s = document.createElement("div"); s.className="day"; s.textContent=day;
+      list.appendChild(s); lastDay = day;
+    }
+    const box = document.createElement("div");
+    box.className = "msg" + (m.user_id === me.id ? " me" : "");
+    const who = document.createElement("div"); who.className="who"; who.textContent = names[m.user_id] || "Участница";
+    box.appendChild(who);
+    if (m.reply_to) {
+      const o = msgs.find(x => x.id === m.reply_to);
+      const q = document.createElement("div"); q.className="quote";
+      q.textContent = o ? (names[o.user_id]||"Участница") + ": " + o.text.slice(0,80) : "Сообщение удалено";
+      box.appendChild(q);
+    }
+    const t = document.createElement("div"); t.className="txt"; t.textContent = m.text; box.appendChild(t);
+    const meta = document.createElement("div"); meta.className="meta";
+    const rb = document.createElement("button"); rb.textContent="Ответить";
+    rb.onclick = () => setReply(m);
+    meta.appendChild(rb);
+    if (m.user_id === me.id) {
+      const db = document.createElement("button"); db.textContent="Удалить";
+      db.onclick = () => sb.from("messages").delete().eq("id", m.id);
+      meta.appendChild(db);
+    }
+    meta.appendChild(document.createTextNode(d.toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})));
+    box.appendChild(meta);
+    list.appendChild(box);
+  });
+  if (forceDown || nearBottom) list.scrollTop = list.scrollHeight;
+}
+function setReply(m){
+  replyTo = m.id;
+  const b = $("replybox"); b.style.display = "block";
+  b.textContent = "Ответ для " + (names[m.user_id]||"Участница") + ": " + m.text.slice(0,50) + " ";
+  const x = document.createElement("button"); x.textContent = "отмена";
+  x.onclick = clearReply; b.appendChild(x);
+  $("inp").focus();
+}
+function clearReply(){ replyTo = null; $("replybox").style.display = "none"; }
+async function send(){
+  const text = $("inp").value.trim();
+  if (!text) return;
+  $("inp").value = "";
+  const row = {user_id: me.id, text};
+  if (replyTo) row.reply_to = replyTo;
+  clearReply();
+  const {error} = await sb.from("messages").insert(row);
+  if (error) alert(error.message);
+}
+$("send").onclick = send;
+$("inp").onkeydown = e => { if (e.key === "Enter") send(); };
+
+// уже входила раньше
+sb.auth.getSession().then(({data}) => { if (data.session) start(data.session.user); });
+</script>
+</body>
+</html>
